@@ -289,7 +289,14 @@ $("file").onchange = async e => {
   try {
     const data = await file.arrayBuffer();
     const copy = data.slice(0);
-    const pdf = await pdfjsLib.getDocument({ data }).promise;
+    const pdfjsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/";
+    const pdf = await pdfjsLib.getDocument({
+      data,
+      cMapUrl: pdfjsBase + "cmaps/",                   // 日本語の文字の対応表
+      cMapPacked: true,
+      standardFontDataUrl: pdfjsBase + "standard_fonts/", // 埋め込まれていない欧文フォント用
+      isEvalSupported: false                            // 悪意のあるPDFでのコード実行を防ぐ
+    }).promise;
     const list = [];
     for (let n = 1; n <= pdf.numPages; n++) {
       const page = await pdf.getPage(n);
