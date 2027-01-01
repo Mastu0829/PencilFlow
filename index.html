@@ -4,9 +4,6 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PencilFlow</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -71,10 +68,10 @@ button:disabled { opacity: .35; }
 <div id="count"></div>
 <div id="ring"></div>
 
-<script src="pdf.min.js"></script>
-<script src="pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
-pdfjsLib.GlobalWorkerOptions.workerSrc = "pdf.worker.min.js";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const $ = id => document.getElementById(id);
 const area = $("area"), side = $("sidebar"), ring = $("ring");
 let tool = "pen", color = "#222222", zoom = 1, pages = [], done = [], undone = [];
@@ -298,7 +295,6 @@ $("file").onchange = async e => {
       cMapUrl: pdfjsBase + "cmaps/",                   // 日本語の文字の対応表
       cMapPacked: true,
       standardFontDataUrl: pdfjsBase + "standard_fonts/", // 埋め込まれていない欧文フォント用
-      useWorkerFetch: false, // オフライン保存した対応表を使う
       isEvalSupported: false                            // 悪意のあるPDFでのコード実行を防ぐ
     }).promise;
     const list = [];
@@ -358,16 +354,10 @@ $("save").onclick = async () => {
       out[i].drawImage(image, { x, y, width: p.vp.width, height: p.vp.height, rotate: PDFLib.degrees(p.vp.rotation) });
       c.width = c.height = 0;
     }
-    const result = new File([await doc.save()], fileName.replace(/\.pdf$/i, "") + "_書き込み.pdf", { type: "application/pdf" });
-    // iPadでは共有メニューから「"ファイル"に保存」
-    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [result] })) {
-      try { await navigator.share({ files: [result] }); dirty = false; return; }
-      catch (e) { if (e.name === "AbortError") return; }
-    }
-    const url = URL.createObjectURL(result);
+    const url = URL.createObjectURL(new Blob([await doc.save()], { type: "application/pdf" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = result.name;
+    a.download = fileName.replace(/\.pdf$/i, "") + "_書き込み.pdf";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -378,10 +368,6 @@ $("save").onclick = async () => {
     alert("PDFの保存に失敗しました");
   }
 };
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(console.error);
-  navigator.serviceWorker.ready.then(() => $("message")?.insertAdjacentHTML("beforeend", "<br><br>✓ オフラインで使えます"));
-}
 buttons();
 </script>
 </body>
