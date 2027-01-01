@@ -1,0 +1,1 @@
+{"name": "PencilFlow", "short_name": "PencilFlow", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#202124", "theme_color": "#303134", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}
