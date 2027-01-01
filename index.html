@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PencilFlow</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #202124;
+      color: white;
+      font-family: sans-serif;
+    }
+
+    header {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      background: #303134;
+    }
+
+#workspace {
+  display: flex;
+  height: calc(100vh - 56px);
+  overflow: hidden;
+}
+
+#sidebar {
+  width: 190px;
+  min-width: 190px;
+  background: #292a2d;
+  overflow-y: auto;
+  padding: 12px;
+  border-right: 1px solid #444;
+}
+
+#pdfArea {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  text-align: center;
+  padding: 20px;
+}
+
+#message {
+  margin-top: 40px;
+  color: #ccc;
+}
+
+    #message {
+      margin-top: 40px;
+      color: #ccc;
+    }
+
+.openButton {
+  margin-left: auto;
+  background: #ffffff;
+  color: #202124;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.openButton:active {
+  opacity: 0.7;
+}
+
+#thumbnails {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.thumbnail {
+  cursor: pointer;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  color: #ddd;
+  font-size: 12px;
+}
+
+.thumbnail canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: white;
+  box-shadow: 0 2px 6px #0008;
+}
+
+.thumbnail.active {
+  border-color: #64a8ff;
+  background: #3b4655;
+}
+
+.thumbnail span {
+  display: block;
+  margin-top: 5px;
+}
+
+.toggleButton {
+  background: transparent;
+  color: white;
+  border: none;
+  font-size: 22px;
+  padding: 6px 12px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.toggleButton:hover {
+  background: #444;
+}
+
+#sidebar {
+  transition: width 0.25s ease, min-width 0.25s ease,
+              padding 0.25s ease, opacity 0.2s ease;
+}
+
+#workspace.sidebar-hidden #sidebar {
+  width: 0;
+  min-width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  opacity: 0;
+  overflow: hidden;
+  border-right: none;
+}
+
+.pageContainer {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 20px;
+  line-height: 0;
+}
+
+.pdfCanvas {
+  display: block;
+}
+
+.drawCanvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+#penToolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: 24px;
+  font-size: 13px;
+}
+
+.toolButton {
+  background: #45464a;
+  color: white;
+  border: 1px solid #666;
+  border-radius: 6px;
+  padding: 7px 12px;
+  cursor: pointer;
+}
+
+.toolButton.active {
+  background: #315b86;
+  border-color: #75baff;
+}
+
+#penToolbar input[type="color"] {
+  width: 34px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+#penToolbar input[type="range"] {
+  width: 90px;
+  vertical-align: middle;
+}
+
+#eraserButton {
+  padding: 7px 12px;
+  border: 1px solid #555;
+  border-radius: 6px;
+  background: #333;
+  color: white;
+  cursor: pointer;
+}
+
+#temporaryPenButton {
+  padding: 7px 12px;
+  border: 1px solid #555;
+  border-radius: 6px;
+  background: #333;
+  color: white;
+  cursor: pointer;
+}
+
+#temporaryPenButton.active {
+  background: #666;
+  border-color: white;
+}
+
+#laserButton {
+  padding: 7px 12px;
+  border: 1px solid #a33;
+  border-radius: 6px;
+  background: #522;
+  color: white;
+  cursor: pointer;
+}
+
+#laserButton.active {
+  background: #d22;
+  border-color: #f88;
+}
+
+#temporaryDuration {
+  padding: 6px;
+  border-radius: 6px;
+  background: #333;
+  color: white;
+  border: 1px solid #555;
+}
+
+#eraserButton.active {
+  background: #666;
+  border-color: white;
+}
+
+#colorPalette {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.color-swatch {
+  width: 25px;
+  height: 25px;
+  border: 2px solid #777;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.color-swatch.active {
+  border: 3px solid white;
+  outline: 2px solid #888;
+}
+
+.laserCanvas {
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+}
+
+/* 消しゴムの範囲表示 */
+.eraserCursor {
+  position: absolute;
+  width: 25px;
+  height: 25px;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 0 2px #000000;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  display: none;
+  z-index: 20;
+  box-sizing: border-box;
+}
+
+  </style>
+</head>
+<body>
+
+<header>
+  <button id="sidebarToggle" class="toggleButton">
+    ☰
+  </button>
+
+  <strong>PencilFlow</strong>
+
+<div id="penToolbar">
+  <button id="penButton" class="toolButton active">✎ ペン</button>
+
+<button id="eraserButton">消しゴム</button>
+<!--
+<button id="temporaryPenButton">一時ペン</button>
+-->
+<button id="laserButton">レーザー</button>
+<button id="saveButton">PDFを保存</button>
+<!--
+<select id="temporaryDuration">
+  <option value="2">2秒</option>
+  <option value="3" selected>3秒</option>
+  <option value="5">5秒</option>
+  <option value="10">10秒</option>
+</select>
+-->
+<div id="colorPalette">
+  <button class="color-swatch active" data-color="#222222" style="background:#222222"></button>
+  <button class="color-swatch" data-color="#e53935" style="background:#e53935"></button>
+  <button class="color-swatch" data-color="#1e88e5" style="background:#1e88e5"></button>
+  <button class="color-swatch" data-color="#43a047" style="background:#43a047"></button>
+  <button class="color-swatch" data-color="#fdd835" style="background:#fdd835"></button>
+</div>
+
+  <input
+    type="color"
+    id="penColor"
+    value="#222222"
+    title="ペンの色"
+  >
+
+  <label>
+    太さ
+    <input
+      type="range"
+      id="penWidth"
+      min="1"
+      max="12"
+      value="3"
+    >
+  </label>
+</div>
+
+  <label for="pdfInput" class="openButton">
+    PDFを開く
+  </label>
+
+  <input
+    type="file"
+    id="pdfInput"
+    accept="application/pdf"
+    hidden
+  >
+</header>
+<div id="workspace">
+
+  <aside id="sidebar">
+    <p>ページ一覧</p>
+    <div id="thumbnails"></div>
+  </aside>
+
+  <main id="pdfArea">
+    <p id="message">ここにPDFが表示されます。</p>
+  </main>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+const pdfInput = document.getElementById("pdfInput");
+const pdfArea = document.getElementById("pdfArea");
+const thumbnails = document.getElementById("thumbnails");
+
+const sidebarToggle = document.getElementById("sidebarToggle");
+const workspace = document.getElementById("workspace");
+
+sidebarToggle.addEventListener("click", function() {
+  workspace.classList.toggle("sidebar-hidden");
+});
+
+// ペン設定
+let currentTool = "pen";
+
+let originalPdfBytes = null;
+
+let penColor = "#222222";
+let penWidth = 3;
+
+const penButton = document.getElementById("penButton");
+const penColorInput = document.getElementById("penColor");
+const penWidthInput = document.getElementById("penWidth");
+
+penButton.addEventListener("click", function() {
+  currentTool = "pen";
+  penButton.classList.add("active");
+});
+
+penColorInput.addEventListener("input", function() {
+  penColor = penColorInput.value;
+});
+
+penWidthInput.addEventListener("input", function() {
+  penWidth = Number(penWidthInput.value);
+});
+
+// 消しゴムボタン
+const eraserButton = document.getElementById("eraserButton");
+/*
+// 一時ペンの設定
+const temporaryPenButton = document.getElementById("temporaryPenButton");
+const temporaryDuration = document.getElementById("temporaryDuration");
+
+let temporaryLines = [];
+*/
+eraserButton.addEventListener("click", function() {
+  currentTool = "eraser";
+
+  eraserButton.classList.add("active");
+  penButton.classList.remove("active");
+});
+/*
+// 一時ペンボタン
+temporaryPenButton.addEventListener("click", function() {
+  currentTool = "temporary";
+
+  temporaryPenButton.classList.add("active");
+  penButton.classList.remove("active");
+  eraserButton.classList.remove("active");
+});
+*/
+// レーザーボタン
+const laserButton = document.getElementById("laserButton");
+
+laserButton.addEventListener("click", function() {
+  currentTool = "laser";
+
+  laserButton.classList.add("active");
+  penButton.classList.remove("active");
+  eraserButton.classList.remove("active");
+  //temporaryPenButton.classList.remove("active");
+});
+
+const saveButton = document.getElementById("saveButton");
+
+// 色パレット
+document.querySelectorAll(".color-swatch").forEach(function(swatch) {
+
+  // クリックで色を選択
+  swatch.addEventListener("click", function() {
+    currentTool = "pen";
+    penColor = swatch.dataset.color;
+    penColorInput.value = penColor;
+
+    penButton.classList.add("active");
+    eraserButton.classList.remove("active");
+
+    document.querySelectorAll(".color-swatch").forEach(function(item) {
+      item.classList.remove("active");
+    });
+
+    swatch.classList.add("active");
+  });
+
+  // 長押しで登録色を変更
+  swatch.addEventListener("contextmenu", function(event) {
+    event.preventDefault();
+
+    const picker = document.createElement("input");
+    picker.type = "color";
+    picker.value = swatch.dataset.color;
+
+    picker.addEventListener("input", function() {
+      swatch.dataset.color = picker.value;
+      swatch.style.background = picker.value;
+    });
+
+    picker.click();
+  });
+
+// タッチ・Apple Pencilの長押しで登録色を変更
+let pressTimer;
+
+swatch.addEventListener("pointerdown", function(event) {
+  pressTimer = setTimeout(function() {
+    const picker = document.createElement("input");
+    picker.type = "color";
+    picker.value = swatch.dataset.color;
+
+    picker.addEventListener("input", function() {
+      swatch.dataset.color = picker.value;
+      swatch.style.background = picker.value;
+    });
+
+    picker.click();
+  }, 700);
+});
+
+swatch.addEventListener("pointerup", function() {
+  clearTimeout(pressTimer);
+});
+
+swatch.addEventListener("pointerleave", function() {
+  clearTimeout(pressTimer);
+});
+
+swatch.addEventListener("pointercancel", function() {
+  clearTimeout(pressTimer);
+});
+
+});
+
+// ペン機能
+function setupPen(canvas, temporaryCanvas, laserCanvas) {
+
+  const pageContainer = canvas.parentElement;
+  const eraserCursor = pageContainer.querySelector(".eraserCursor");
+
+  temporaryCanvas.addEventListener("pointermove", function(event) {
+    if (currentTool !== "eraser") {
+      eraserCursor.style.display = "none";
+      return;
+    }
+
+    const rect = canvas.getBoundingClientRect();
+
+    eraserCursor.style.display = "block";
+    eraserCursor.style.left = (event.clientX - rect.left) + "px";
+    eraserCursor.style.top = (event.clientY - rect.top) + "px";
+  });
+
+  temporaryCanvas.addEventListener("pointerleave", function() {
+    eraserCursor.style.display = "none";
+  });
+
+  const ctx = canvas.getContext("2d");
+  const temporaryCtx = temporaryCanvas.getContext("2d");
+  const laserCtx = laserCanvas.getContext("2d");
+
+  let drawing = false;
+  let activeCtx = ctx;
+  let activeTool = "";
+  let clearTimer = null;
+  let laserTimer = null;
+
+  temporaryCanvas.addEventListener("pointerdown", function(event) {
+    if (
+      currentTool !== "pen" &&
+      currentTool !== "eraser" &&
+      currentTool !== "temporary" &&
+      currentTool !== "laser"
+    ) return;
+
+    drawing = true;
+    activeTool = currentTool;
+
+    temporaryCanvas.setPointerCapture(event.pointerId);
+
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * canvas.width / rect.width;
+    const y = (event.clientY - rect.top) * canvas.height / rect.height;
+
+    if (activeTool === "temporary") {
+      activeCtx = temporaryCtx;
+    } else if (activeTool === "laser") {
+      activeCtx = laserCtx;
+      clearTimeout(laserTimer);
+      laserCanvas.style.opacity = "1";
+      laserCtx.clearRect(0, 0, laserCanvas.width, laserCanvas.height);
+    } else {
+      activeCtx = ctx;
+    }
+
+    activeCtx.beginPath();
+    activeCtx.moveTo(x, y);
+
+    if (activeTool === "eraser") {
+      activeCtx.globalCompositeOperation = "destination-out";
+      activeCtx.lineWidth = 25 * (canvas.width / rect.width);
+    } else {
+      activeCtx.globalCompositeOperation = "source-over";
+      activeCtx.strokeStyle =
+        activeTool === "laser" ? "#ff0000" : penColor;
+      activeCtx.lineWidth =
+        (activeTool === "laser" ? 6 : penWidth) *
+        (canvas.width / rect.width);
+    }
+
+    activeCtx.lineCap = "round";
+    activeCtx.lineJoin = "round";
+  });
+
+  temporaryCanvas.addEventListener("pointermove", function(event) {
+    if (!drawing) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * canvas.width / rect.width;
+    const y = (event.clientY - rect.top) * canvas.height / rect.height;
+
+    activeCtx.lineTo(x, y);
+    activeCtx.stroke();
+  });
+
+  function stopDrawing() {
+    if (!drawing) return;
+
+    drawing = false;
+    activeCtx.closePath();
+
+    if (activeTool === "temporary") {
+      clearTimeout(clearTimer);
+
+      clearTimer = setTimeout(function() {
+        temporaryCtx.clearRect(
+          0, 0,
+          temporaryCanvas.width,
+          temporaryCanvas.height
+        );
+      }, Number(temporaryDuration.value) * 1000);
+    }
+
+    if (activeTool === "laser") {
+      laserTimer = setTimeout(function() {
+        laserCanvas.style.opacity = "0";
+
+        setTimeout(function() {
+          laserCtx.clearRect(
+            0, 0,
+            laserCanvas.width,
+            laserCanvas.height
+          );
+          laserCanvas.style.opacity = "1";
+        }, 600);
+      }, 100);
+    }
+  }
+
+  temporaryCanvas.addEventListener("pointerup", stopDrawing);
+  temporaryCanvas.addEventListener("pointercancel", stopDrawing);
+}
+
+// PDF保存
+saveButton.addEventListener("click", async function() {
+  if (!originalPdfBytes) {
+    alert("先にPDFを読み込んでください");
+    return;
+  }
+
+  try {
+    const pdfDoc = await PDFLib.PDFDocument.load(originalPdfBytes);
+    const pages = pdfDoc.getPages();
+
+    const pageContainers = document.querySelectorAll(".pageContainer");
+
+    for (let i = 0; i < pageContainers.length; i++) {
+      const drawCanvas = pageContainers[i].querySelector(".drawCanvas");
+
+      if (!drawCanvas) continue;
+
+      const imageData = drawCanvas.toDataURL("image/png");
+      const image = await pdfDoc.embedPng(imageData);
+
+      const page = pages[i];
+      const { width, height } = page.getSize();
+
+      page.drawImage(image, {
+        x: 0,
+        y: 0,
+        width: width,
+        height: height
+      });
+    }
+
+    const savedBytes = await pdfDoc.save();
+    const blob = new Blob([savedBytes], {
+      type: "application/pdf"
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "annotated.pdf";
+    link.click();
+
+    URL.revokeObjectURL(url);
+
+  } catch (error) {
+    console.error(error);
+    alert("PDFの保存に失敗しました");
+  }
+});
+
+// サムネイル作成
+async function createThumbnail(page, pageNumber) {
+  const viewport = page.getViewport({ scale: 0.25 });
+
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+
+  await page.render({
+    canvasContext: context,
+    viewport: viewport
+  }).promise;
+
+  const item = document.createElement("div");
+  item.className = "thumbnail";
+
+  const number = document.createElement("span");
+  number.textContent = "ページ " + pageNumber;
+
+  item.appendChild(canvas);
+  item.appendChild(number);
+
+  item.addEventListener("click", function() {
+    const target = document.getElementById("page-" + pageNumber);
+
+    if (target) {
+      target.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
+
+      document.querySelectorAll(".thumbnail").forEach(function(element) {
+        element.classList.remove("active");
+      });
+
+      item.classList.add("active");
+    }
+  });
+
+  thumbnails.appendChild(item);
+}
+
+// PDF読み込み
+pdfInput.addEventListener("change", async function(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  try {
+    const data = await file.arrayBuffer();
+originalPdfBytes = data.slice(0);
+const pdf = await pdfjsLib.getDocument({ data }).promise;
+
+    pdfArea.innerHTML = "";
+    thumbnails.innerHTML = "";
+
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+
+      const baseViewport = page.getViewport({ scale: 1 });
+      const availableWidth = pdfArea.clientWidth - 40;
+      const scale = Math.min(1.8, availableWidth / baseViewport.width);
+      const viewport = page.getViewport({ scale });
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+
+      canvas.width = Math.floor(viewport.width * dpr);
+      canvas.height = Math.floor(viewport.height * dpr);
+
+      canvas.style.width = viewport.width + "px";
+      canvas.style.height = viewport.height + "px";
+      canvas.style.maxWidth = "100%";
+
+      const pageContainer = document.createElement("div");
+      pageContainer.id = "page-" + pageNumber;
+      pageContainer.className = "pageContainer";
+
+// 消しゴムカーソル
+const eraserCursor = document.createElement("div");
+eraserCursor.className = "eraserCursor";
+pageContainer.appendChild(eraserCursor);
+
+      canvas.className = "pdfCanvas";
+      pageContainer.appendChild(canvas);
+
+      // 通常のペン用キャンバス
+const drawCanvas = document.createElement("canvas");
+drawCanvas.className = "drawCanvas";
+drawCanvas.width = canvas.width;
+drawCanvas.height = canvas.height;
+
+pageContainer.appendChild(drawCanvas);
+
+// 一時ペン専用キャンバス
+const temporaryCanvas = document.createElement("canvas");
+temporaryCanvas.className = "drawCanvas temporaryCanvas";
+temporaryCanvas.width = canvas.width;
+temporaryCanvas.height = canvas.height;
+
+pageContainer.appendChild(temporaryCanvas);
+
+// レーザー専用キャンバス
+const laserCanvas = document.createElement("canvas");
+laserCanvas.className = "drawCanvas laserCanvas";
+laserCanvas.width = canvas.width;
+laserCanvas.height = canvas.height;
+
+pageContainer.appendChild(laserCanvas);
+
+// 3つのキャンバスをペン機能に接続
+setupPen(drawCanvas, temporaryCanvas, laserCanvas);
+
+      pdfArea.appendChild(pageContainer);
+
+      await page.render({
+        canvasContext: context,
+        viewport: viewport,
+        transform: [dpr, 0, 0, dpr, 0, 0]
+      }).promise;
+
+      await createThumbnail(page, pageNumber);
+    }
+
+  } catch (error) {
+    console.error(error);
+    alert("PDFを読み込めませんでした。ブラウザのコンソールを確認してください。");
+  }
+});
+</script>
+
+</body>
+</html>
