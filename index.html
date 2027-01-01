@@ -51,7 +51,11 @@ input { -webkit-user-select: text; user-select: text; }
 #menu { position: fixed; z-index: 10; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; background: #303134; box-shadow: 0 4px 16px #000a; }
 #menu[hidden] { display: none; }
 .textLayer span::selection { background: #006eff55; }
-.hit { position: absolute; background: #ffc80088; pointer-events: none; }
+.hit { position: absolute; background: #ffe60040; border-bottom: 2px solid #f29900; pointer-events: none; }
+.hit.now { background: #ffb300aa; }
+#color { width: 52px; height: 38px; vertical-align: middle; }
+.mini { position: relative; }
+.thumb .mini canvas + canvas { position: absolute; inset: 0; height: 100%; background: none; }
 </style>
 </head>
 <body>
@@ -59,6 +63,7 @@ input { -webkit-user-select: text; user-select: text; }
   <button id="side" aria-label="ページ一覧">☰</button>
   <div class="group">
     <button class="tool active" data-tool="pen">✎ ペン</button>
+    <button class="tool" data-tool="marker">🖍 マーカー</button>
     <button class="tool" data-tool="eraser">⌫ 消しゴム</button>
     <button class="tool" data-tool="laser">● レーザー</button>
   </div>
@@ -66,8 +71,8 @@ input { -webkit-user-select: text; user-select: text; }
     <button id="undo">↶ 戻す</button>
     <button id="redo">↷ 進む</button>
   </div>
-  <div class="group" id="palette"></div>
-  <input type="color" id="color" value="#222222" aria-label="選んだ丸の色を変える">
+  
+  <label>色 <input type="color" id="color" value="#222222"></label>
   <label>太さ <input type="range" id="size" min="1" max="12" value="3"></label>
   <div class="group">
     <button id="out" aria-label="縮小">−</button>
@@ -93,32 +98,19 @@ input { -webkit-user-select: text; user-select: text; }
 pdfjsLib.GlobalWorkerOptions.workerSrc = "pdf.worker.min.js";
 const $ = id => document.getElementById(id);
 const area = $("area"), side = $("sidebar"), ring = $("ring");
-let tool = "pen", color = "#222222", zoom = 1, pages = [], done = [], undone = [];
+let tool = "pen", color = "#222222", markerColor = "#ffeb3b", zoom = 1, pages = [], done = [], undone = [];
 let bytes = null, fileName = "", loadId = 0, drawing = false, dirty = false, timer, hits = [], hit = 0, query = "";
 
 // ---- ツールと色 ----
 function setTool(t) {
   tool = t;
+  $("color").value = t === "marker" ? markerColor : color; // ペンとマーカーは別々の色
   document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
 }
 document.querySelectorAll(".tool").forEach(b => b.onclick = () => setTool(b.dataset.tool));
-["#222222", "#e53935", "#1e88e5", "#43a047", "#fdd835"].forEach((c, i) => {
-  const s = document.createElement("button");
-  s.className = "swatch" + (i ? "" : " active");
-  s.style.background = s.dataset.color = c;
-  s.onclick = () => {
-    document.querySelector(".swatch.active").classList.remove("active");
-    s.classList.add("active");
-    color = $("color").value = s.dataset.color;
-    setTool("pen");
-  };
-  $("palette").appendChild(s);
-});
 $("color").oninput = e => {
-  const s = document.querySelector(".swatch.active");
-  color = s.dataset.color = s.style.background = e.target.value;
-  s.style.background = color;
-  setTool("pen");
+  if (tool === "marker") markerColor = e.target.value;
+  else { color = e.target.value; setTool("pen"); }
 };
 
 // ---- 描画 ----
@@ -127,6 +119,7 @@ function paint(p, s, from = 0) {
   const c = p.ink.getContext("2d");
   c.setTransform(p.ink.width / p.vp.width, 0, 0, p.ink.height / p.vp.height, 0, 0);
   c.globalCompositeOperation = s.erase ? "destination-out" : "source-over";
+  c.globalAlpha = s.marker ? .4 : 1;
   c.strokeStyle = s.color;
   c.lineWidth = s.width;
   c.lineCap = c.lineJoin = "round";
@@ -141,6 +134,11 @@ function redraw(p) {
   p.ink.getContext("2d").clearRect(0, 0, p.ink.width, p.ink.height);
   p.strokes.forEach(s => paint(p, s));
 }
+function mini(p) { // サムネイルに書き込みを反映(見やすいよう少し太く)
+  const c = p.mini.getContext("2d");
+  c.resetTransform(); c.clearRect(0, 0, p.mini.width, p.mini.height);
+  p.strokes.forEach(k => paint({ ink: p.mini, vp: p.vp }, k.marker ? k : { ...k, width: k.width * 1.6 }));
+}
 function buttons() {
   $("undo").disabled = !done.length;
   $("redo").disabled = !undone.length;
@@ -148,12 +146,12 @@ function buttons() {
 $("undo").onclick = () => {
   if (drawing || !done.length) return;
   const [p, s] = done.pop();
-  p.strokes.pop(); undone.push([p, s]); dirty = true; redraw(p); buttons();
+  p.strokes.pop(); undone.push([p, s]); dirty = true; redraw(p); mini(p); buttons();
 };
 $("redo").onclick = () => {
   if (drawing || !undone.length) return;
   const [p, s] = undone.pop();
-  p.strokes.push(s); done.push([p, s]); dirty = true; paint(p, s); buttons();
+  p.strokes.push(s); done.push([p, s]); dirty = true; paint(p, s); mini(p); buttons();
 };
 
 // 指(touch)では書かない。Apple Pencilとマウスだけ
@@ -170,15 +168,17 @@ function connect(p) {
     document.body.classList.add("writing"); getSelection().removeAllRanges();
     p.el.setPointerCapture(id);
     const size = Number($("size").value);
-    stroke = { erase: tool === "eraser", color, pts: [point(e)],
-      width: tool === "eraser" ? 25 / (p.fit * zoom) : size / p.fit };
+    const marker = tool === "marker", isLaser = tool === "laser";
+    stroke = { erase: tool === "eraser", marker, color: marker ? markerColor : color, pts: [point(e)],
+      width: tool === "eraser" ? 25 / (p.fit * zoom) : marker ? (8 + size * 3) / p.fit : size / p.fit };
     laser = null;
-    if (tool === "laser") {
+    if (isLaser || marker) { // なぞっている間は重ねた線で表示
       const ns = "http://www.w3.org/2000/svg";
       laser = document.createElementNS(ns, "svg");
       laser.setAttribute("viewBox", `0 0 ${p.vp.width} ${p.vp.height}`);
       const line = document.createElementNS(ns, "polyline");
-      Object.entries({ fill: "none", stroke: "red", "stroke-width": 6 / (p.fit * zoom), "stroke-linecap": "round", "stroke-linejoin": "round" })
+      Object.entries({ fill: "none", stroke: isLaser ? "red" : markerColor, "stroke-opacity": isLaser ? 1 : .4,
+        "stroke-width": isLaser ? 6 / (p.fit * zoom) : stroke.width, "stroke-linecap": "round", "stroke-linejoin": "round" })
         .forEach(([k, v]) => line.setAttribute(k, v));
       laser.appendChild(line);
       p.el.appendChild(laser);
@@ -199,12 +199,13 @@ function connect(p) {
     if (!drawing || e.pointerId !== id) return;
     drawing = false;
     document.body.classList.remove("writing");
-    if (laser) {
+    if (laser && !stroke.marker) {
       const l = laser;
       setTimeout(() => l.style.opacity = 0, 400);
       setTimeout(() => l.remove(), 1000);
     } else {
-      p.strokes.push(stroke); done.push([p, stroke]); undone = []; dirty = true; buttons();
+      if (laser) { laser.remove(); paint(p, stroke); } // マーカーは離した時に一度で塗る
+      p.strokes.push(stroke); done.push([p, stroke]); undone = []; dirty = true; mini(p); buttons();
     }
   };
   p.el.onpointerleave = () => ring.style.display = "none";
@@ -239,7 +240,7 @@ const seen = new IntersectionObserver(list => list.forEach(x => {
   const p = pages.find(q => q.el === x.target);
   if (!p) return;
   p.visible = x.isIntersecting;
-  if (p.visible) { render(p); textLayer(p); } else free(p);
+  if (p.visible) { render(p); textLayer(p)?.then(() => mark(p)); } else free(p);
 }), { root: area, rootMargin: "50% 0px" });
 
 function layout() {
@@ -332,28 +333,41 @@ async function find(step) {
   clearHit();
   if (!hits.length) { $("found").textContent = q ? "なし" : ""; return; }
   hit = (hit + step + hits.length) % hits.length;
-  const [p, start] = hits[hit], end = start + q.length;
+  const p = hits[hit][0];
   $("found").textContent = `${hit + 1}/${hits.length}`;
   area.scrollTop = p.el.offsetTop;
   await textLayer(p);
-  const walker = document.createTreeWalker(p.text, NodeFilter.SHOW_TEXT), range = document.createRange();
-  let pos = 0, node, started = false;
-  while ((node = walker.nextNode())) {
-    const next = pos + node.length;
-    if (!started && start < next) { range.setStart(node, start - pos); started = true; }
-    if (started && end <= next) { range.setEnd(node, end - pos); break; }
-    pos = next;
-  }
-  const box = p.el.getBoundingClientRect();
-  for (const r of range.getClientRects()) {
-    const d = document.createElement("div");
-    d.className = "hit";
-    Object.assign(d.style, { left: (r.left - box.left) / box.width * 100 + "%", top: (r.top - box.top) / box.height * 100 + "%",
-      width: r.width / box.width * 100 + "%", height: r.height / box.height * 100 + "%" });
-    p.el.appendChild(d);
-  }
-  p.el.querySelector(".hit")?.scrollIntoView({ block: "center", inline: "center" });
+  for (const other of pages) await mark(other);
+  p.el.querySelector(".hit.now")?.scrollIntoView({ block: "center", inline: "center" });
 }
+// そのページの該当箇所をすべて強調(選択中は濃く)
+async function mark(p) {
+  if (!p.text) return;
+  await p.ready;
+  p.el.querySelectorAll(".hit").forEach(d => d.remove());
+  if (!p.text || !hits.length) return;
+  const walker = document.createTreeWalker(p.text, NodeFilter.SHOW_TEXT), nodes = [];
+  for (let node, pos = 0; (node = walker.nextNode()); pos += node.length) nodes.push([node, pos]);
+  const box = p.el.getBoundingClientRect();
+  hits.forEach(([page, start], k) => {
+    if (page !== p) return;
+    const end = start + query.length;
+    const a = nodes.find(([n, at]) => start < at + n.length), b = nodes.find(([n, at]) => end <= at + n.length);
+    if (!a || !b) return;
+    const range = document.createRange();
+    range.setStart(a[0], start - a[1]); range.setEnd(b[0], end - b[1]);
+    for (const r of range.getClientRects()) {
+      const d = document.createElement("div");
+      d.className = k === hit ? "hit now" : "hit";
+      Object.assign(d.style, { left: (r.left - box.left) / box.width * 100 + "%", top: (r.top - box.top) / box.height * 100 + "%",
+        width: r.width / box.width * 100 + "%", height: r.height / box.height * 100 + "%" });
+      p.el.appendChild(d);
+    }
+  });
+}
+$("q").oninput = e => {
+  if (!e.target.value) { hits = []; query = ""; clearHit(); $("found").textContent = ""; }
+};
 $("next").onclick = () => find(1);
 $("prev").onclick = () => find(-1);
 $("q").onkeydown = e => { if (e.key === "Enter") find(1); };
@@ -366,6 +380,8 @@ function makePage(p) {
   p.ink.width = p.ink.height = 0;
   p.thumb = document.createElement("canvas");
   p.thumb.width = 220; p.thumb.height = 220 * p.vp.height / p.vp.width;
+  p.mini = document.createElement("canvas");
+  p.mini.width = p.thumb.width; p.mini.height = p.thumb.height;
   p.el.appendChild(p.ink);
   connect(p);
 }
@@ -374,7 +390,10 @@ function thumbs() {
   pages.forEach((p, i) => {
     const item = document.createElement("div");
     item.className = "thumb";
-    item.append(p.thumb, `ページ ${i + 1}`);
+    const box = document.createElement("div");
+    box.className = "mini";
+    box.append(p.thumb, p.mini);
+    item.append(box, `ページ ${i + 1}`);
     bindThumb(item, p);
     side.appendChild(item);
   });
