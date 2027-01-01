@@ -340,30 +340,60 @@ async function find(step) {
   for (const other of pages) await mark(other);
   p.el.querySelector(".hit.now")?.scrollIntoView({ block: "center", inline: "center" });
 }
+// PDFに入っている実際の文字幅を集める(英語は文字ごとに幅が違うため)
+async function glyphWidths(p) {
+  if (p.widths) return p.widths;
+  const { fnArray, argsArray } = await p.page.getOperatorList();
+  const map = {};
+  let font;
+  fnArray.forEach((fn, i) => {
+    if (fn === pdfjsLib.OPS.setFont) font = map[argsArray[i][0]] ??= {};
+    else if (fn === pdfjsLib.OPS.showText && font) for (const g of argsArray[i][0]) {
+      if (!g?.unicode) continue;
+      const u = g.unicode.normalize("NFKC"); // fi などの合字は等分する
+      for (const ch of u) font[ch] ??= g.width / u.length;
+    }
+  });
+  return p.widths = map;
+}
 // そのページの該当箇所をすべて強調(選択中は濃く)
 async function mark(p) {
   if (!p.text) return;
   await p.ready;
+  p.content ??= await p.page.getTextContent();
+  const widths = await glyphWidths(p);
   p.el.querySelectorAll(".hit").forEach(d => d.remove());
   if (!p.text || !hits.length) return;
-  const walker = document.createTreeWalker(p.text, NodeFilter.SHOW_TEXT), nodes = [];
-  for (let node, pos = 0; (node = walker.nextNode()); pos += node.length) nodes.push([node, pos]);
+  const items = p.content.items.filter(i => i.str);
+  const walker = document.createTreeWalker(p.text, NodeFilter.SHOW_TEXT);
   const box = p.el.getBoundingClientRect();
-  hits.forEach(([page, start], k) => {
-    if (page !== p) return;
-    const end = start + query.length;
-    const a = nodes.find(([n, at]) => start < at + n.length), b = nodes.find(([n, at]) => end <= at + n.length);
-    if (!a || !b) return;
-    const range = document.createRange();
-    range.setStart(a[0], start - a[1]); range.setEnd(b[0], end - b[1]);
-    for (const r of range.getClientRects()) {
-      const d = document.createElement("div");
-      d.className = k === hit ? "hit now" : "hit";
-      Object.assign(d.style, { left: (r.left - box.left) / box.width * 100 + "%", top: (r.top - box.top) / box.height * 100 + "%",
-        width: r.width / box.width * 100 + "%", height: r.height / box.height * 100 + "%" });
-      p.el.appendChild(d);
-    }
-  });
+  for (let node, n = 0, pos = 0; (node = walker.nextNode()); pos += node.length, n++) {
+    const item = items[n], font = item && widths[item.fontName];
+    // 横書きで回転していない文字だけ、文字幅から計算する
+    const flat = font && item.str === node.data && !p.vp.rotation && !item.transform[1] && !p.content.styles[item.fontName].vertical;
+    const width = end => [...node.data.slice(0, end)].reduce((sum, ch) =>
+      sum + (font[ch] ?? (ch === " " ? 250 : ch.charCodeAt(0) > 0x2e7f ? 1000 : 500)), 0);
+    hits.forEach(([page, start], k) => {
+      const a = Math.max(0, start - pos), b = Math.min(node.length, start + query.length - pos);
+      if (page !== p || a >= b) return;
+      let rects;
+      if (flat) {
+        const r = node.parentElement.getBoundingClientRect(), all = width(node.length);
+        rects = [{ left: r.left + r.width * width(a) / all, width: r.width * (width(b) - width(a)) / all, top: r.top, height: r.height }];
+      } else {
+        const range = document.createRange();
+        range.setStart(node, a); range.setEnd(node, b);
+        rects = range.getClientRects();
+      }
+      for (const r of rects) {
+        const d = document.createElement("div");
+        d.className = k === hit ? "hit now" : "hit";
+        Object.assign(d.style, { left: (r.left - box.left) / box.width * 100 + "%", top: (r.top - box.top) / box.height * 100 + "%",
+          width: r.width / box.width * 100 + "%", height: r.height / box.height * 100 + "%" });
+        p.el.appendChild(d);
+      }
+    });
+  }
 }
 $("q").oninput = e => {
   if (!e.target.value) { hits = []; query = ""; clearHit(); $("found").textContent = ""; }
