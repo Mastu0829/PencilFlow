@@ -102,8 +102,11 @@ let tool = "pen", color = "#222222", markerColor = "#ffeb3b", zoom = 1, pages = 
 let bytes = null, fileName = "", loadId = 0, drawing = false, dirty = false, timer, hits = [], hit = 0, query = "";
 
 // ---- ツールと色 ----
+const sizes = { pen: 3, marker: 3, eraser: 3, laser: 3 }; // ツールごとの太さ
+$("size").oninput = e => sizes[tool] = Number(e.target.value);
 function setTool(t) {
   tool = t;
+  $("size").value = sizes[t];
   $("color").value = t === "marker" ? markerColor : color; // ペンとマーカーは別々の色
   document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
 }
@@ -167,10 +170,10 @@ function connect(p) {
     drawing = true; id = e.pointerId;
     document.body.classList.add("writing"); getSelection().removeAllRanges();
     p.el.setPointerCapture(id);
-    const size = Number($("size").value);
+    const size = sizes[tool];
     const marker = tool === "marker", isLaser = tool === "laser";
     stroke = { erase: tool === "eraser", marker, color: marker ? markerColor : color, pts: [point(e)],
-      width: tool === "eraser" ? 25 / (p.fit * zoom) : marker ? (8 + size * 3) / p.fit : size / p.fit };
+      width: tool === "eraser" ? size * 8 / (p.fit * zoom) : marker ? (8 + size * 3) / p.fit : size / p.fit };
     laser = null;
     if (isLaser || marker) { // なぞっている間は重ねた線で表示
       const ns = "http://www.w3.org/2000/svg";
@@ -178,7 +181,7 @@ function connect(p) {
       laser.setAttribute("viewBox", `0 0 ${p.vp.width} ${p.vp.height}`);
       const line = document.createElementNS(ns, "polyline");
       Object.entries({ fill: "none", stroke: isLaser ? "red" : markerColor, "stroke-opacity": isLaser ? 1 : .4,
-        "stroke-width": isLaser ? 6 / (p.fit * zoom) : stroke.width, "stroke-linecap": "round", "stroke-linejoin": "round" })
+        "stroke-width": isLaser ? size * 2 / (p.fit * zoom) : stroke.width, "stroke-linecap": "round", "stroke-linejoin": "round" })
         .forEach(([k, v]) => line.setAttribute(k, v));
       laser.appendChild(line);
       p.el.appendChild(laser);
@@ -186,7 +189,8 @@ function connect(p) {
   };
   p.el.onpointermove = e => {
     if (tool === "eraser" && e.pointerType !== "touch")
-      Object.assign(ring.style, { display: "block", left: e.clientX + "px", top: e.clientY + "px" });
+      Object.assign(ring.style, { display: "block", left: e.clientX + "px", top: e.clientY + "px",
+        width: sizes.eraser * 8 + "px", height: sizes.eraser * 8 + "px" });
     if (!drawing || e.pointerId !== id) return;
     const from = stroke.pts.length;
     const list = e.getCoalescedEvents?.() || [];
@@ -318,16 +322,91 @@ function textLayer(p) {
   return p.ready;
 }
 const clearHit = () => document.querySelectorAll(".hit").forEach(d => d.remove());
+// PDFの描画命令をたどって、1文字ごとの正確な位置を求める(代わりのフォントに頼らない)
+async function glyphs(p) {
+  if (p.glyphs) return p.glyphs;
+  const { OPS, Util } = pdfjsLib, vp = p.page.getViewport({ scale: 1 });
+  const { fnArray, argsArray } = await p.page.getOperatorList({ annotationMode: 0 });
+  const { styles } = await p.page.getTextContent();
+  let st = { ctm: vp.transform, tm: [1, 0, 0, 1, 0, 0], x: 0, y: 0, lx: 0, ly: 0, size: 0, dir: 1, hs: 1, cs: 0, ws: 0, lead: 0, rise: 0, vert: false };
+  const stack = [], boxes = [];
+  let str = "";
+  const move = (x, y) => { st.x = st.lx += x; st.y = st.ly += y; };
+  const box = (x0, y0, x1, y1) => {
+    const m = Util.transform(st.ctm, st.tm);
+    const pts = [[x0, y0], [x1, y1], [x0, y1], [x1, y0]].map(q => Util.applyTransform(q, m));
+    const xs = pts.map(q => q[0] / vp.width), ys = pts.map(q => q[1] / vp.height);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  fnArray.forEach((fn, i) => {
+    const a = argsArray[i];
+    if (fn === OPS.save) stack.push({ ...st });
+    else if (fn === OPS.restore) st = stack.pop() || st;
+    else if (fn === OPS.transform) st.ctm = Util.transform(st.ctm, a);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push({ ...st }); if (a[0]) st.ctm = Util.transform(st.ctm, a[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) st = stack.pop() || st;
+    else if (fn === OPS.beginText) { st.tm = [1, 0, 0, 1, 0, 0]; st.x = st.y = st.lx = st.ly = 0; }
+    else if (fn === OPS.setTextMatrix) { st.tm = [...a]; st.x = st.y = st.lx = st.ly = 0; }
+    else if (fn === OPS.setFont) { st.size = Math.abs(a[1]); st.dir = a[1] < 0 ? -1 : 1; st.vert = !!styles[a[0]]?.vertical; }
+    else if (fn === OPS.setHScale) st.hs = a[0] / 100;
+    else if (fn === OPS.setCharSpacing) st.cs = a[0];
+    else if (fn === OPS.setWordSpacing) st.ws = a[0];
+    else if (fn === OPS.setTextRise) st.rise = a[0];
+    else if (fn === OPS.setLeading) st.lead = -a[0];
+    else if (fn === OPS.moveText) move(a[0], a[1]);
+    else if (fn === OPS.setLeadingMoveText) { st.lead = a[1]; move(a[0], a[1]); }
+    else if (fn === OPS.nextLine) move(0, st.lead);
+    else if (fn === OPS.showText) {
+      let pos = 0;
+      for (const g of a[0]) {
+        if (typeof g === "number") { pos += (st.vert ? 1 : -1) * g * st.size / 1000; continue; }
+        const w = g.width * st.size / 1000, space = (g.isSpace ? st.ws : 0) + st.cs;
+        const chars = (g.unicode || "").normalize("NFKC").replace(/\s/g, "").toLowerCase();
+        for (let k = 0; k < chars.length; k++) {
+          const left = st.x + (pos + w * k / chars.length) * st.hs * st.dir, right = st.x + (pos + w * (k + 1) / chars.length) * st.hs * st.dir;
+          boxes.push(st.vert ? box(st.x - st.size / 2, st.y - pos - st.size, st.x + st.size / 2, st.y - pos)
+            : box(left, st.y + st.rise - st.size * .22, right, st.y + st.rise + st.size * .8));
+          str += chars[k];
+        }
+        pos += st.vert ? w - space * st.dir : w + space * st.dir;
+      }
+      if (st.vert) st.y -= pos; else st.x += pos * st.hs;
+    }
+  });
+  return p.glyphs = { str, boxes };
+}
+// そのページの該当箇所をすべて強調(選択中は濃く)
+async function mark(p) {
+  if (!p.page) return;
+  const { boxes } = await glyphs(p);
+  p.el.querySelectorAll(".hit").forEach(d => d.remove());
+  hits.forEach(([page, start], k) => {
+    if (page !== p) return;
+    const rects = [];
+    for (const [l, t, r, b] of boxes.slice(start, start + query.length)) {
+      const last = rects[rects.length - 1];
+      if (last && Math.abs(last[1] - t) < (b - t) / 3) { last[2] = Math.max(last[2], r); last[3] = Math.max(last[3], b); }
+      else rects.push([l, t, r, b]);
+    }
+    for (const [l, t, r, b] of rects) {
+      const d = document.createElement("div");
+      d.className = k === hit ? "hit now" : "hit";
+      Object.assign(d.style, { left: l * 100 + "%", top: t * 100 + "%", width: (r - l) * 100 + "%", height: (b - t) * 100 + "%" });
+      p.el.appendChild(d);
+    }
+  });
+}
+const normalize = () => $("q").value.normalize("NFKC").replace(/\s/g, "").toLowerCase(); // 空白は無視して探す
 async function find(step) {
-  const q = $("q").value.toLowerCase();
+  const q = normalize();
   if (q !== query || !hits.length) {
     const list = [];
     for (const p of [...pages]) {
       if (!p.page || !q) continue;
-      p.str ??= (await p.page.getTextContent()).items.map(i => i.str || "").join("").toLowerCase();
-      for (let i = p.str.indexOf(q); i >= 0; i = p.str.indexOf(q, i + q.length)) list.push([p, i]);
+      const { str } = await glyphs(p);
+      for (let i = str.indexOf(q); i >= 0; i = str.indexOf(q, i + q.length)) list.push([p, i]);
     }
-    if (q !== $("q").value.toLowerCase()) return;
+    if (q !== normalize()) return;
     query = q; hits = list; hit = step > 0 ? -1 : 0;
   }
   clearHit();
@@ -336,64 +415,8 @@ async function find(step) {
   const p = hits[hit][0];
   $("found").textContent = `${hit + 1}/${hits.length}`;
   area.scrollTop = p.el.offsetTop;
-  await textLayer(p);
-  for (const other of pages) await mark(other);
+  for (const other of new Set(hits.map(h => h[0]))) await mark(other);
   p.el.querySelector(".hit.now")?.scrollIntoView({ block: "center", inline: "center" });
-}
-// PDFに入っている実際の文字幅を集める(英語は文字ごとに幅が違うため)
-async function glyphWidths(p) {
-  if (p.widths) return p.widths;
-  const { fnArray, argsArray } = await p.page.getOperatorList();
-  const map = {};
-  let font;
-  fnArray.forEach((fn, i) => {
-    if (fn === pdfjsLib.OPS.setFont) font = map[argsArray[i][0]] ??= {};
-    else if (fn === pdfjsLib.OPS.showText && font) for (const g of argsArray[i][0]) {
-      if (!g?.unicode) continue;
-      const u = g.unicode.normalize("NFKC"); // fi などの合字は等分する
-      for (const ch of u) font[ch] ??= g.width / u.length;
-    }
-  });
-  return p.widths = map;
-}
-// そのページの該当箇所をすべて強調(選択中は濃く)
-async function mark(p) {
-  if (!p.text) return;
-  await p.ready;
-  p.content ??= await p.page.getTextContent();
-  const widths = await glyphWidths(p);
-  p.el.querySelectorAll(".hit").forEach(d => d.remove());
-  if (!p.text || !hits.length) return;
-  const items = p.content.items.filter(i => i.str);
-  const walker = document.createTreeWalker(p.text, NodeFilter.SHOW_TEXT);
-  const box = p.el.getBoundingClientRect();
-  for (let node, n = 0, pos = 0; (node = walker.nextNode()); pos += node.length, n++) {
-    const item = items[n], font = item && widths[item.fontName];
-    // 横書きで回転していない文字だけ、文字幅から計算する
-    const flat = font && item.str === node.data && !p.vp.rotation && !item.transform[1] && !p.content.styles[item.fontName].vertical;
-    const width = end => [...node.data.slice(0, end)].reduce((sum, ch) =>
-      sum + (font[ch] ?? (ch === " " ? 250 : ch.charCodeAt(0) > 0x2e7f ? 1000 : 500)), 0);
-    hits.forEach(([page, start], k) => {
-      const a = Math.max(0, start - pos), b = Math.min(node.length, start + query.length - pos);
-      if (page !== p || a >= b) return;
-      let rects;
-      if (flat) {
-        const r = node.parentElement.getBoundingClientRect(), all = width(node.length);
-        rects = [{ left: r.left + r.width * width(a) / all, width: r.width * (width(b) - width(a)) / all, top: r.top, height: r.height }];
-      } else {
-        const range = document.createRange();
-        range.setStart(node, a); range.setEnd(node, b);
-        rects = range.getClientRects();
-      }
-      for (const r of rects) {
-        const d = document.createElement("div");
-        d.className = k === hit ? "hit now" : "hit";
-        Object.assign(d.style, { left: (r.left - box.left) / box.width * 100 + "%", top: (r.top - box.top) / box.height * 100 + "%",
-          width: r.width / box.width * 100 + "%", height: r.height / box.height * 100 + "%" });
-        p.el.appendChild(d);
-      }
-    });
-  }
 }
 $("q").oninput = e => {
   if (!e.target.value) { hits = []; query = ""; clearHit(); $("found").textContent = ""; }
